@@ -1,0 +1,105 @@
+name: Build Test Installers
+
+# Builds an unsigned Windows x64 installer and zip, and a Linux x64 .deb, so a change
+# can be tried locally. Intended for forks; it does not publish anything.
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - claude/inspiring-ride-xk72c8
+
+permissions:
+  contents: read
+
+jobs:
+  windows-x64:
+    name: Windows x64 (installer and zip)
+    runs-on: windows-2022
+    timeout-minutes: 120
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      VSCODE_ARCH: x64
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+
+      - name: Install dependencies
+        run: npm ci
+        shell: bash
+
+      # The built-in copilot extension packaged from source may not contain its SDK folder.
+      # That only affects Copilot, so downgrade the hard failure to a warning for test builds.
+      - name: Relax copilot SDK packaging check
+        shell: bash
+        run: |
+          sed -i 's|throw new Error(`\[prepareBuiltInCopilotRipgrepShim\] Copilot SDK directory not found at ${copilotSdkBase}`);|console.warn("Copilot SDK directory not found, skipping"); return;|' build/lib/copilot.ts
+          git diff --stat build/lib/copilot.ts
+
+      - name: Package
+        run: npm run gulp vscode-win32-x64-min
+        shell: bash
+
+      - name: Create user installer
+        run: npm run gulp vscode-win32-x64-user-setup
+        shell: bash
+
+      - name: Zip portable folder
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path out-artifacts | Out-Null
+          Compress-Archive -Path "..\VSCode-win32-x64\*" -DestinationPath "out-artifacts\code-oss-win32-x64.zip"
+
+      - name: Collect installer
+        shell: pwsh
+        run: |
+          Get-ChildItem -Recurse -Filter *.exe "..\vscode-win32-x64-user-setup" -ErrorAction SilentlyContinue | Copy-Item -Destination out-artifacts
+          Get-ChildItem out-artifacts
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: code-oss-win32-x64
+          path: out-artifacts/*
+          if-no-files-found: error
+
+  linux-x64-deb:
+    name: Linux x64 (.deb)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+
+      - name: Install system packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libkrb5-dev libxkbfile-dev libsecret-1-dev libx11-dev libxss-dev fakeroot dpkg-dev
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Relax copilot SDK packaging check
+        run: |
+          sed -i 's|throw new Error(`\[prepareBuiltInCopilotRipgrepShim\] Copilot SDK directory not found at ${copilotSdkBase}`);|console.warn("Copilot SDK directory not found, skipping"); return;|' build/lib/copilot.ts
+          git diff --stat build/lib/copilot.ts
+
+      - name: Package
+        run: npm run gulp vscode-linux-x64-min
+
+      - name: Build .deb
+        run: |
+          npm run gulp vscode-linux-x64-prepare-deb
+          npm run gulp vscode-linux-x64-build-deb
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: code-oss-linux-x64-deb
+          path: .build/linux/deb/amd64/deb/*.deb
+          if-no-files-found: error
