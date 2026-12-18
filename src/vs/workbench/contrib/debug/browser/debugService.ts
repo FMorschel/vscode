@@ -927,12 +927,21 @@ export class DebugService implements IDebugService {
 
 		const shouldFocus = !!this.viewModel.focusedSession && session.getId() === this.viewModel.focusedSession.getId();
 		return doRestart(async () => {
+			// A `terminate` request resolves as soon as the adapter acknowledges it, but the adapter
+			// is only torn down (and `onDidEndAdapter` fired) once its `terminated` event is handled.
+			// Re-initializing the session before that point drops the exit listener without firing
+			// `onDidEndAdapter`, so the previous run would never be reported as ended (#246811).
+			const adapterEnded = Event.toPromise(session.onDidEndAdapter);
+
 			// If the restart is automatic  -> disconnect, otherwise -> terminate #55064
 			if (isAutoRestart) {
 				await session.disconnect(true);
 			} else {
 				await session.terminate(true);
 			}
+
+			// Bounded wait, so an adapter that never sends `terminated` can not block the restart.
+			await raceTimeout(adapterEnded, 5000);
 
 			return new Promise<boolean>((c, e) => {
 				setTimeout(async () => {

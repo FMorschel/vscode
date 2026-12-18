@@ -77,7 +77,7 @@ export class DebugSession implements IDebugSession {
 	private lastContinuedThreadId: number | undefined;
 	private repl: ReplModel;
 	private stoppedDetails: IRawStoppedDetails[] = [];
-	private readonly statusQueue = this.rawListeners.add(new ThreadStatusScheduler());
+	private readonly statusQueue = this.globalDisposables.add(new ThreadStatusScheduler());
 
 	/** Test run this debug session was spawned by */
 	public readonly correlatedTestRun?: LiveTestResult;
@@ -1489,6 +1489,7 @@ export class DebugSession implements IDebugSession {
 	// Disconnects and clears state. Session can be initialized again for a new connection.
 	private shutdown(): void {
 		this.rawListeners.clear();
+		this.statusQueue.cancel();
 		if (this.raw) {
 			// Send out disconnect and immediatly dispose (do not wait for response) #127418
 			this.raw.disconnect({});
